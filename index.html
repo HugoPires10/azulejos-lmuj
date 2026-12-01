@@ -61,6 +61,11 @@
   .stat{background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px 16px}
   .stat .k{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:1px}
   .stat .v{font-size:24px;font-weight:700;font-family:Cinzel,Georgia,serif;color:var(--navy);margin-top:4px}
+  .stat.green{border-left:4px solid var(--green)} .stat.green .v{color:var(--green)}
+  .stat.orange{border-left:4px solid #c27a0e} .stat.orange .v{color:#a86508}
+  .paysel{width:auto;padding:5px 8px;font-size:13px;border-radius:6px}
+  .bar{height:5px;background:#eee4cc;border-radius:3px;margin-top:5px;overflow:hidden;min-width:90px}
+  .bar span{display:block;height:100%;background:var(--green)}
 
   .grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
   .form-layout{display:grid;grid-template-columns:1.2fr 1fr;gap:24px;align-items:start}
@@ -199,10 +204,22 @@
           <div><label for="f-resp">Responsável pela venda</label><input id="f-resp" list="respList" required><datalist id="respList"></datalist></div>
         </div>
         <div style="margin-bottom:14px"><label for="f-azulejo">Nome para o azulejo</label><input id="f-azulejo" required maxlength="40" placeholder="Como vai aparecer no azulejo"></div>
-        <div class="grid2" style="margin-bottom:20px">
-          <div><label for="f-valor">Valor pago (R$)</label><input id="f-valor" type="number" step="0.01" min="0" value="300" required></div>
+        <div class="grid2" style="margin-bottom:14px">
+          <div><label for="f-valor">Valor total (R$)</label><input id="f-valor" type="number" step="0.01" min="0" value="300" required></div>
           <div><label for="f-data">Data</label><input id="f-data" type="date" required></div>
         </div>
+        <div style="margin-bottom:14px">
+          <label>Forma de pagamento</label>
+          <div class="radio">
+            <label><input type="radio" name="forma" value="avista" checked> À vista</label>
+            <label><input type="radio" name="forma" value="parcelado"> Parcelado</label>
+          </div>
+        </div>
+        <div class="grid2 hidden" id="parcBox" style="margin-bottom:14px">
+          <div><label for="f-parcelas">Número de parcelas</label><select id="f-parcelas"></select></div>
+          <div><label for="f-pagas">Parcelas já recebidas</label><select id="f-pagas"></select></div>
+        </div>
+        <div class="note" id="parcInfo" style="margin-bottom:20px"></div>
         <div class="right">
           <button type="button" class="btn ghost hidden" id="cancelEdit">Cancelar edição</button>
           <button class="btn gold" id="saveBtn">Salvar venda</button>
@@ -238,7 +255,7 @@
         <table>
           <thead><tr>
             <th data-sort="nome">Nome</th><th data-sort="tipo">Tipo</th><th data-sort="azulejo">Nome no azulejo</th>
-            <th data-sort="valor" class="only-valores">Valor</th><th data-sort="resp">Responsável</th><th data-sort="data">Data</th>
+            <th data-sort="valor" class="only-valores">Valor</th><th data-sort="parcelas_pagas">Pagamento</th><th data-sort="resp">Responsável</th><th data-sort="data">Data</th>
             <th data-sort="status">Situação</th><th></th>
           </tr></thead>
           <tbody id="tbody"></tbody>
@@ -328,10 +345,11 @@ const PERM_LIST = [
   ['pode_ver_parede', 'Ver parede'],
   ['pode_baixar',     'Baixar imagem do azulejo'],
   ['pode_exportar',   'Exportar planilha'],
+  ['pode_receber',    'Registrar recebimentos'],
 ];
 const PERMS = PERM_LIST.map(p => p[0]);
 const PMAP = {registrar:'pode_registrar', aprovar:'pode_aprovar', vendas:'pode_ver_vendas', valores:'pode_ver_valores',
-              parede:'pode_ver_parede', baixar:'pode_baixar', exportar:'pode_exportar'};
+              parede:'pode_ver_parede', baixar:'pode_baixar', exportar:'pode_exportar', receber:'pode_receber'};
 function can(p){
   if(!me) return false;
   if(me.admin) return true;
@@ -408,7 +426,7 @@ function showTab(t){
 
 /* ---------- Dados ---------- */
 async function loadData(){
-  const COLS = 'id,created_at,tipo,nome,loja,resp,azulejo,data,status,criado_por,criado_por_email,aprovado_por_email,aprovado_em,motivo_recusa';
+  const COLS = 'id,created_at,tipo,nome,loja,resp,azulejo,data,status,criado_por,criado_por_email,aprovado_por_email,aprovado_em,motivo_recusa,forma_pagamento,parcelas,parcelas_pagas';
   const [{data:rows,error},{data:cfg},vals] = await Promise.all([
     sb.from('azulejos').select(COLS).order('created_at'),
     sb.from('config').select('valor').eq('chave','tamanho_parede').maybeSingle(),
@@ -473,8 +491,29 @@ function drawTile(canvas, rec){
 /* ---------- Formulário ---------- */
 const form=$('saleForm');
 $('f-data').value=today();
-const formRec=()=>({tipo:form.tipo.value,nome:$('f-nome').value.trim(),loja:$('f-loja').value.trim(),resp:$('f-resp').value.trim(),azulejo:$('f-azulejo').value.trim(),valor:parseFloat($('f-valor').value)||0,data:$('f-data').value});
-function refreshPreview(){drawTile($('previewCanvas'),formRec());$('lblNome').textContent=form.tipo.value==='PJ'?'Razão social / Nome da empresa':'Nome completo';}
+const formRec=()=>{
+  const parc=form.forma.value==='parcelado';
+  const n=parc?+$('f-parcelas').value:1;
+  return {tipo:form.tipo.value,nome:$('f-nome').value.trim(),loja:$('f-loja').value.trim(),resp:$('f-resp').value.trim(),azulejo:$('f-azulejo').value.trim(),valor:parseFloat($('f-valor').value)||0,data:$('f-data').value,
+    forma_pagamento:parc?'parcelado':'avista',parcelas:n,parcelas_pagas:parc?Math.min(+$('f-pagas').value,n):1};
+};
+// Parcelas: 2x a 10x
+$('f-parcelas').innerHTML=Array.from({length:9},(_,i)=>`<option value="${i+2}">${i+2}x</option>`).join('');
+function fillPagas(keep){
+  const n=+$('f-parcelas').value, cur=keep??+$('f-pagas').value;
+  $('f-pagas').innerHTML=Array.from({length:n+1},(_,i)=>`<option value="${i}">${i} de ${n}</option>`).join('');
+  $('f-pagas').value=String(Math.min(isNaN(cur)?1:cur,n));
+}
+fillPagas(1);
+function refreshPayment(){
+  const r=formRec(), parc=r.forma_pagamento==='parcelado';
+  $('parcBox').classList.toggle('hidden',!parc);
+  $('parcInfo').innerHTML=parc
+    ?`${r.parcelas}x de <b>${brl(r.valor/r.parcelas)}</b> · ${r.parcelas_pagas} recebida(s) (${brl(r.valor/r.parcelas*r.parcelas_pagas)}) · falta ${brl(r.valor/r.parcelas*(r.parcelas-r.parcelas_pagas))}`
+    :`Pagamento à vista: <b>${brl(r.valor)}</b> recebido.`;
+}
+$('f-parcelas').addEventListener('change',()=>fillPagas());
+function refreshPreview(){drawTile($('previewCanvas'),formRec());$('lblNome').textContent=form.tipo.value==='PJ'?'Razão social / Nome da empresa':'Nome completo';refreshPayment();}
 form.addEventListener('input',refreshPreview);
 form.addEventListener('change',refreshPreview);
 $('f-nome').addEventListener('blur',()=>{if(!$('f-azulejo').value)$('f-azulejo').value=$('f-nome').value.trim();refreshPreview();});
@@ -500,7 +539,7 @@ form.onsubmit=async e=>{
     alert(id?'Venda atualizada!':(can('aprovar')?'Venda registrada e aprovada!':'Venda registrada! Ela aguarda aprovação.'));
   }finally{$('saveBtn').disabled=false;}
 };
-function resetForm(){form.reset();$('f-id').value='';$('f-valor').value=300;$('f-data').value=today();$('formTitle').textContent='Nova venda';$('saveBtn').textContent='Salvar venda';$('cancelEdit').classList.add('hidden');refreshPreview();}
+function resetForm(){form.reset();$('f-id').value='';$('f-valor').value=300;$('f-data').value=today();$('f-parcelas').value='2';fillPagas(1);$('formTitle').textContent='Nova venda';$('saveBtn').textContent='Salvar venda';$('cancelEdit').classList.add('hidden');refreshPreview();}
 $('cancelEdit').onclick=resetForm;
 // Somente o administrador edita ou exclui vendas (o banco também garante isso)
 const canEdit = d => can('admin');
@@ -508,6 +547,7 @@ const canDelete = d => can('admin');
 function editRec(id){
   const r=data.find(d=>d.id===id);if(!r||!canEdit(r))return;
   $('f-id').value=r.id;form.tipo.value=r.tipo;$('f-nome').value=r.nome;$('f-loja').value=r.loja||'';$('f-resp').value=r.resp||'';$('f-azulejo').value=r.azulejo;$('f-valor').value=r.valor;$('f-data').value=r.data;
+  form.forma.value=r.forma_pagamento||'avista';$('f-parcelas').value=String(r.parcelas>1?r.parcelas:2);fillPagas(r.parcelas_pagas??1);
   $('formTitle').textContent='Editar venda';$('saveBtn').textContent='Salvar alterações';$('cancelEdit').classList.remove('hidden');
   refreshPreview();showTab('cadastro');window.scrollTo({top:0,behavior:'smooth'});
 }
@@ -536,6 +576,7 @@ function renderApprovals(){
     <div class="info"><b>${esc(d.nome)}</b> <span class="tag ${d.tipo.toLowerCase()}">${d.tipo==='PF'?'Física':'Jurídica'}</span><br>
       Azulejo: <b style="font-size:13px">${esc(d.azulejo)}</b><br>
       ${can('valores')?`Valor: ${brl(d.valor)} · `:''}${fmtDate(d.data)}<br>
+      Pagamento: ${payText(d)}<br>
       Responsável: ${esc(d.resp)}<br>
       <span class="small">Registrado por ${esc(d.criado_por_email||'—')}</span>
       <div class="btns"><button class="btn green sm" onclick="approve('${d.id}')">✓ Aprovar</button><button class="btn danger sm" onclick="reject('${d.id}')">✗ Recusar</button>${canEdit(d)?`<button class="btn ghost sm" onclick="editRec('${d.id}')">Editar</button>`:''}</div>
@@ -550,25 +591,54 @@ function filtered(){
 }
 function renderTable(){
   const rows=filtered();
+  const cols=8+(can('valores')?1:0);
   $('tbody').innerHTML=rows.length?rows.map(d=>`<tr>
     <td><b>${esc(d.nome)}</b>${d.loja?`<div class="small">${esc(d.loja)}</div>`:''}</td>
     <td><span class="tag ${d.tipo.toLowerCase()}">${d.tipo==='PF'?'Física':'Jurídica'}</span></td>
-    <td>${esc(d.azulejo)}</td>${can('valores')?`<td>${brl(d.valor)}</td>`:''}<td>${esc(d.resp)}</td><td>${fmtDate(d.data)}</td>
+    <td>${esc(d.azulejo)}</td>${can('valores')?`<td>${brl(d.valor)}</td>`:''}<td>${payCell(d)}</td><td>${esc(d.resp)}</td><td>${fmtDate(d.data)}</td>
     <td><span class="tag ${d.status}">${STATUS[d.status]||d.status}</span>${d.status==='recusada'&&d.motivo_recusa?`<div class="small" title="${esc(d.motivo_recusa)}">Motivo: ${esc(d.motivo_recusa)}</div>`:''}</td>
     <td><div class="actions"><button class="btn gold sm" onclick="openTile('${d.id}')">Azulejo</button>
       ${canEdit(d)?`<button class="btn ghost sm" onclick="editRec('${d.id}')">Editar</button>`:''}
       ${canDelete(d)?`<button class="btn danger sm" onclick="delRec('${d.id}')">Excluir</button>`:''}</div></td>
-  </tr>`).join(''):`<tr><td colspan="8" class="empty">Nenhuma venda encontrada.</td></tr>`;
+  </tr>`).join(''):`<tr><td colspan="${cols}" class="empty">Nenhuma venda encontrada.</td></tr>`;
 }
 document.querySelectorAll('th[data-sort]').forEach(th=>th.onclick=()=>{const k=th.dataset.sort;sort=sort.k===k?{k,dir:-sort.dir}:{k,dir:1};renderTable();});
 ['search','filterTipo','filterResp','filterStatus'].forEach(id=>$(id).addEventListener('input',renderTable));
 
+/* ---------- Pagamento / recebimentos ---------- */
+const nParc = d => d.forma_pagamento==='parcelado' ? (+d.parcelas||1) : 1;
+const nPagas = d => d.forma_pagamento==='parcelado' ? Math.min(+d.parcelas_pagas||0, nParc(d)) : 1;
+const recebido = d => (+d.valor||0) * nPagas(d) / nParc(d);
+const quitado = d => nPagas(d) >= nParc(d);
+function payCell(d){
+  if (d.forma_pagamento!=='parcelado') return `<span class="tag aprovada">À vista</span>`;
+  const n=nParc(d), p=nPagas(d);
+  const val = can('valores') ? `<div class="small">${n}x de ${brl((+d.valor||0)/n)}</div>` : `<div class="small">${n}x</div>`;
+  const ctl = can('receber')
+    ? `<select class="paysel" onchange="setPagas('${d.id}',this)" title="Parcelas recebidas">${Array.from({length:n+1},(_,i)=>`<option value="${i}" ${i===p?'selected':''}>${i} de ${n} recebidas</option>`).join('')}</select>`
+    : `<span class="tag ${quitado(d)?'aprovada':'pendente'}">${p} de ${n} recebidas</span>`;
+  return ctl + val + `<div class="bar"><span style="width:${Math.round(p/n*100)}%"></span></div>`;
+}
+async function setPagas(id, el){
+  const d=data.find(x=>x.id===id), v=+el.value, old=d.parcelas_pagas;
+  el.disabled=true;
+  const {error}=await sb.from('azulejos').update({parcelas_pagas:v}).eq('id',id);
+  el.disabled=false;
+  if(error){el.value=String(old);return dbErr(error);}
+  d.parcelas_pagas=v; renderStats(); renderTable();
+}
+function payText(d){
+  if (d.forma_pagamento!=='parcelado') return 'À vista';
+  return `${nParc(d)}x${can('valores')?' de '+brl((+d.valor||0)/nParc(d)):''} · ${nPagas(d)} de ${nParc(d)} recebidas`;
+}
+
 function renderStats(){
   const ap=data.filter(d=>d.status==='aprovada');
+  const total=ap.reduce((s,d)=>s+(+d.valor||0),0), rec=ap.reduce((s,d)=>s+recebido(d),0);
   const items=[['Azulejos aprovados',ap.length],
-    ...(can('valores')?[['Total arrecadado (aprovados)',brl(ap.reduce((s,d)=>s+(+d.valor||0),0))]]:[]),
+    ...(can('valores')?[['Total vendido (aprovados)',brl(total)],['Valor recebido',brl(rec),'green'],['Valor a receber',brl(total-rec),'orange']]:[]),
     ['Aguardando aprovação',data.filter(d=>d.status==='pendente').length],['Recusados',data.filter(d=>d.status==='recusada').length]];
-  $('stats').innerHTML=items.map(([k,v])=>`<div class="stat"><div class="k">${k}</div><div class="v">${v}</div></div>`).join('');
+  $('stats').innerHTML=items.map(([k,v,c])=>`<div class="stat ${c||''}"><div class="k">${k}</div><div class="v">${v}</div></div>`).join('');
 }
 function renderResp(){
   const rs=[...new Set(data.map(d=>d.resp).filter(Boolean))].sort();
@@ -674,7 +744,7 @@ async function setPerm(id,field,el){
 function openTile(id){
   current=data.find(d=>d.id===id);if(!current)return;
   drawTile($('modalCanvas'),current);
-  const extra=(can('lista')||can('aprovar'))?`${can('valores')?`<div>Valor: <b>${brl(current.valor)}</b></div>`:''}<div>Responsável: <b>${esc(current.resp)}</b></div>
+  const extra=(can('lista')||can('aprovar'))?`${can('valores')?`<div>Valor: <b>${brl(current.valor)}</b></div>`:''}<div>Pagamento: <b>${payText(current)}</b></div><div>Responsável: <b>${esc(current.resp)}</b></div>
     <div>Situação: <span class="tag ${current.status}">${STATUS[current.status]}</span></div><div>Data: <b>${fmtDate(current.data)}</b></div>`:'';
   $('modalInfo').innerHTML=`<div>Nome: <b>${esc(current.nome)}</b></div><div>Tipo: <b>${current.tipo==='PF'?'Pessoa Física':'Pessoa Jurídica'}</b></div>${extra}`;
   $('modal').classList.remove('hidden');
@@ -688,8 +758,11 @@ function download(name,content,type){const a=document.createElement('a');a.href=
 $('exportCsv').onclick=()=>{
   if(!can('exportar'))return;
   const v=can('valores');
-  const h=['Nome','Tipo','Loja','Nome no azulejo',...(v?['Valor']:[]),'Responsável','Data','Situação','Registrado por','Aprovado/recusado por'];
-  const rows=filtered().map(d=>[d.nome,d.tipo==='PF'?'Pessoa Física':'Pessoa Jurídica',d.loja,d.azulejo,...(v?[String(d.valor).replace('.',',')]:[]),d.resp,fmtDate(d.data),STATUS[d.status],d.criado_por_email,d.aprovado_por_email]);
+  const num=x=>(Math.round(x*100)/100).toFixed(2).replace('.',',');
+  const h=['Nome','Tipo','Loja','Nome no azulejo',...(v?['Valor total']:[]),'Forma de pagamento','Parcelas','Parcelas recebidas',...(v?['Valor recebido','Valor a receber']:[]),'Responsável','Data','Situação','Registrado por','Aprovado/recusado por'];
+  const rows=filtered().map(d=>[d.nome,d.tipo==='PF'?'Pessoa Física':'Pessoa Jurídica',d.loja,d.azulejo,...(v?[num(+d.valor||0)]:[]),
+    d.forma_pagamento==='parcelado'?'Parcelado':'À vista',nParc(d),nPagas(d),...(v?[num(recebido(d)),num((+d.valor||0)-recebido(d))]:[]),
+    d.resp,fmtDate(d.data),STATUS[d.status],d.criado_por_email,d.aprovado_por_email]);
   download('azulejos-uniao-e-justica.csv','﻿'+[h,...rows].map(r=>r.map(v=>`"${String(v??'').replace(/"/g,'""')}"`).join(';')).join('\r\n'),'text/csv');
 };
 $('exportJson').onclick=()=>can('exportar')&&download(`backup-azulejos-${today()}.json`,JSON.stringify(data,null,2),'application/json');
